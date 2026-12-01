@@ -1,0 +1,710 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<style>
+  :root {
+    --bg: #0b1220;
+    --gutter-bg: #0e1628;
+    --gutter-fg: #546887;
+    --active-line: rgba(37, 137, 255, 0.09);
+    --fg: #e2e8f0;
+    --caret: #38bdf8;
+    --sel: rgba(37, 137, 255, 0.30);
+    --kw: #60a5fa;
+    --str: #34d399;
+    --num: #fbbf24;
+    --com: #64748b;
+    --tag: #f472b6;
+    --attr: #7dd3fc;
+    --fn: #c084fc;
+    --op: #94a3b8;
+    --err-line: rgba(239, 68, 68, 0.16);
+    --popup-bg: #151f32;
+    --popup-border: #2a3b5c;
+    --font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  body.light {
+    --bg: #ffffff;
+    --gutter-bg: #f1f5f9;
+    --gutter-fg: #64748b;
+    --active-line: rgba(37, 137, 255, 0.08);
+    --fg: #0f172a;
+    --caret: #1d4ed8;
+    --sel: rgba(37, 137, 255, 0.22);
+    --kw: #1d4ed8;
+    --str: #047857;
+    --num: #b45309;
+    --com: #94a3b8;
+    --tag: #be185d;
+    --attr: #0369a1;
+    --fn: #7c3aed;
+    --op: #475569;
+    --err-line: rgba(220, 38, 38, 0.12);
+    --popup-bg: #ffffff;
+    --popup-border: #cbd5e1;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: var(--bg); color: var(--fg);
+    overflow: hidden;
+    font-family: var(--font-family);
+  }
+  #editorShell {
+    position: relative;
+    display: flex;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+  }
+  #gutter {
+    width: 48px;
+    flex-shrink: 0;
+    background: var(--gutter-bg);
+    color: var(--gutter-fg);
+    padding: 10px 4px 40px 4px;
+    text-align: right;
+    user-select: none;
+    overflow: hidden;
+    border-right: 1px solid rgba(148,163,184,0.12);
+    font-size: var(--font-size, 14px);
+    line-height: 1.55;
+  }
+  .g-line {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 3px;
+    padding-right: 4px;
+  }
+  .g-line.active { color: var(--caret); font-weight: 700; }
+  .g-line.err { color: #ef4444; background: var(--err-line); }
+  .fold-btn {
+    cursor: pointer;
+    color: #38bdf8;
+    font-size: 10px;
+    width: 12px;
+    text-align: center;
+  }
+  #codeViewport {
+    position: relative;
+    flex: 1;
+    overflow: auto;
+    height: 100%;
+  }
+  #highlightLayer, #codeInput {
+    margin: 0;
+    padding: 10px 14px 60px 10px;
+    font-family: inherit;
+    font-size: var(--font-size, 14px);
+    line-height: 1.55;
+    tab-size: var(--tab-size, 2);
+    letter-spacing: 0px;
+    border: none;
+    outline: none;
+    white-space: pre;
+    word-wrap: normal;
+  }
+  body.wrap #highlightLayer, body.wrap #codeInput {
+    white-space: pre-wrap;
+    word-break: break-word;
+    width: 100%;
+  }
+  #highlightLayer {
+    position: absolute;
+    top: 0; left: 0;
+    min-width: 100%;
+    min-height: 100%;
+    pointer-events: none;
+    color: var(--fg);
+  }
+  #codeInput {
+    position: relative;
+    display: block;
+    min-width: 100%;
+    min-height: 100%;
+    background: transparent;
+    color: transparent;
+    caret-color: var(--caret);
+    resize: none;
+    overflow: hidden;
+    -webkit-text-fill-color: transparent;
+  }
+  #codeInput::selection { background: var(--sel); }
+  .tok-kw { color: var(--kw); font-weight: 600; }
+  .tok-str { color: var(--str); }
+  .tok-num { color: var(--num); }
+  .tok-com { color: var(--com); font-style: italic; }
+  .tok-tag { color: var(--tag); }
+  .tok-attr { color: var(--attr); }
+  .tok-fn { color: var(--fn); }
+  .tok-op { color: var(--op); }
+  .line-wrap { display: block; min-height: 1.55em; }
+  .line-wrap.active { background: var(--active-line); }
+  .line-wrap.err { background: var(--err-line); text-decoration: wavy underline #ef4444; }
+  .line-wrap.folded-body, .g-line.folded-body { opacity: 0.32; }
+  .match-br { background: rgba(56, 189, 248, 0.28); border-radius: 2px; }
+
+  #acPopup {
+    position: fixed;
+    display: none;
+    z-index: 99;
+    min-width: 190px;
+    max-width: 280px;
+    max-height: 185px;
+    overflow-y: auto;
+    background: var(--popup-bg);
+    border: 1px solid var(--popup-border);
+    border-radius: 10px;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.45);
+    padding: 4px;
+  }
+  .ac-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 7px 10px;
+    border-radius: 7px;
+    font-size: 12px;
+    cursor: pointer;
+    color: var(--fg);
+  }
+  .ac-item.selected, .ac-item:hover { background: rgba(37, 137, 255, 0.25); }
+  .ac-kind { font-size: 10px; color: var(--caret); opacity: 0.85; margin-left: 8px; }
+</style>
+</head>
+<body>
+<div id="editorShell">
+  <div id="gutter"></div>
+  <div id="codeViewport">
+    <pre id="highlightLayer" aria-hidden="true"></pre>
+    <textarea id="codeInput" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+  </div>
+</div>
+<div id="acPopup"></div>
+
+<script>
+(function() {
+  const input = document.getElementById('codeInput');
+  const hl = document.getElementById('highlightLayer');
+  const gutter = document.getElementById('gutter');
+  const viewport = document.getElementById('codeViewport');
+  const acPopup = document.getElementById('acPopup');
+
+  let currentLang = 'javascript';
+  let tabSize = 2;
+  let showLineNumbers = true;
+  let autoCompleteEnabled = true;
+  let undoStack = [];
+  let redoStack = [];
+  let lastSavedValue = '';
+  let foldedLines = new Set();
+  let errorLines = new Map();
+  let acCandidates = [];
+  let acSelected = 0;
+  let acWordStart = 0;
+
+  const KEYWORDS = {
+    javascript: ['const','let','var','function','return','if','else','for','while','async','await','import','export','from','class','new','try','catch','throw','true','false','null','undefined','console.log','document.getElementById','document.querySelector','addEventListener','JSON.stringify','JSON.parse'],
+    typescript: ['interface','type','const','let','function','return','async','await','export','import','implements','extends','enum','readonly','string','number','boolean','Promise','Record'],
+    html: ['<!DOCTYPE html>','<html>','<head>','<body>','<div class="">','<section>','<header>','<main>','<h1>','<p>','<button>','<input type="text" />','<script src="">','<link rel="stylesheet" href="" />','<span>','<ul>','<li>','<a href="">'],
+    css: ['display: flex;','display: grid;','justify-content: center;','align-items: center;','background:','color:','padding:','margin:','border-radius:','font-size:','grid-template-columns:','box-sizing: border-box;'],
+    python: ['def','class','import','from','return','if','elif','else','for','while','in','try','except','with','as','print','len','range','True','False','None','async','await'],
+    java: ['public','private','class','interface','static','void','int','String','boolean','return','if','else','for','while','new','import','System.out.println','List','Map','Override'],
+    cpp: ['#include <iostream>','using namespace std;','int','double','char','bool','void','vector','string','return','if','else','for','while','cout <<','endl;','class','struct','auto'],
+    c: ['#include <stdio.h>','int','char','float','double','void','return','if','else','for','while','printf','scanf','struct','typedef','sizeof'],
+    php: ['<?php','echo','function','return','if','else','foreach','while','class','public','private','$this->','array','true','false','null'],
+    sql: ['SELECT','FROM','WHERE','INSERT INTO','VALUES','UPDATE','SET','DELETE FROM','CREATE TABLE','PRIMARY KEY','AUTOINCREMENT','ORDER BY','GROUP BY','HAVING','INNER JOIN','LEFT JOIN','LIMIT','COUNT(*)','TEXT','INTEGER'],
+    json: ['true','false','null'],
+    xml: ['<?xml version="1.0" encoding="UTF-8"?>','<resources>','<manifest>','<application>'],
+    markdown: ['# ','## ','### ','```js\n\n```','**bold**','- item']
+  };
+
+  function escapeHtml(s) {
+    return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+
+  function highlightLine(line, lang) {
+    let e = escapeHtml(line);
+    if (lang === 'html' || lang === 'xml') {
+      e = e.replace(/(&lt;!--.*?--&gt;)/g, '<span class="tok-com">$1</span>');
+      e = e.replace(/(&lt;\/?[a-zA-Z0-9\-]+)((?:(?!&gt;).)*?)(&gt;)/g, function(_, open, attrs, close) {
+        const styledAttrs = attrs.replace(/([a-zA-Z\-:]+)(=)(&quot;.*?&quot;|"[^"]*"|'[^']*')/g,
+          '<span class="tok-attr">$1</span>$2<span class="tok-str">$3</span>');
+        return '<span class="tok-tag">' + open + '</span>' + styledAttrs + '<span class="tok-tag">' + close + '</span>';
+      });
+      return e;
+    }
+    if (lang === 'css') {
+      e = e.replace(/(\/\*.*?\*\/)/g, '<span class="tok-com">$1</span>');
+      e = e.replace(/([a-zA-Z\-]+)(\s*:)/g, '<span class="tok-attr">$1</span>$2');
+      e = e.replace(/(#[0-9a-fA-F]{3,8}|\b\d+(px|rem|em|%|vh|vw)?\b)/g, '<span class="tok-num">$1</span>');
+      return e;
+    }
+    if (lang === 'json') {
+      e = e.replace(/(".*?")(\s*:)/g, '<span class="tok-attr">$1</span>$2');
+      e = e.replace(/:\s*(".*?")/g, ': <span class="tok-str">$1</span>');
+      e = e.replace(/\b(true|false|null)\b/g, '<span class="tok-kw">$1</span>');
+      e = e.replace(/\b(-?\d+(\.\d+)?)\b/g, '<span class="tok-num">$1</span>');
+      return e;
+    }
+    // Generic C/JS/Py/Java/SQL/PHP tokenizer
+    const tokens = [];
+    const regex = /(".*?"|'.*?'|`.*?`|\/\/.*$|#.*$|--.*$|\b\d+(\.\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b(?=\s*\()|\b[A-Za-z_][A-Za-z0-9_]*\b)/gm;
+    let last = 0;
+    let m;
+    const kwList = (KEYWORDS[lang] || KEYWORDS.javascript);
+    const kwSet = new Set(kwList.map(k => k.toLowerCase()));
+    while ((m = regex.exec(e)) !== null) {
+      if (m.index > last) tokens.push(e.slice(last, m.index));
+      const val = m[0];
+      if (val.startsWith('//') || val.startsWith('#') || val.startsWith('--')) {
+        tokens.push('<span class="tok-com">' + val + '</span>');
+      } else if (val.startsWith('"') || val.startsWith("'") || val.startsWith('`')) {
+        tokens.push('<span class="tok-str">' + val + '</span>');
+      } else if (/^\d/.test(val)) {
+        tokens.push('<span class="tok-num">' + val + '</span>');
+      } else if (kwSet.has(val.toLowerCase())) {
+        tokens.push('<span class="tok-kw">' + val + '</span>');
+      } else if (e.slice(m.index + val.length).trimStart().startsWith('(')) {
+        tokens.push('<span class="tok-fn">' + val + '</span>');
+      } else {
+        tokens.push(val);
+      }
+      last = m.index + val.length;
+    }
+    if (last < e.length) tokens.push(e.slice(last));
+    return tokens.join('');
+  }
+
+  function runDiagnostics(text, lang) {
+    errorLines.clear();
+    const diags = [];
+    const lines = text.split('\n');
+    // Bracket balance check
+    const stack = [];
+    const pairs = { '(': ')', '{': '}', '[': ']' };
+    const closing = { ')': '(', '}': '{', ']': '[' };
+    lines.forEach((ln, idx) => {
+      for (let i = 0; i < ln.length; i++) {
+        const c = ln[i];
+        if (pairs[c]) stack.push({ ch: c, line: idx + 1 });
+        else if (closing[c]) {
+          if (stack.length === 0 || stack[stack.length - 1].ch !== closing[c]) {
+            const msg = 'Unmatched closing "' + c + '"';
+            errorLines.set(idx + 1, msg);
+            diags.push({ line: idx + 1, message: msg });
+          } else {
+            stack.pop();
+          }
+        }
+      }
+    });
+    if (stack.length > 0) {
+      const top = stack[stack.length - 1];
+      const msg = 'Unclosed "' + top.ch + '"';
+      errorLines.set(top.line, msg);
+      diags.push({ line: top.line, message: msg });
+    }
+    if (lang === 'json' && text.trim().length > 0) {
+      try { JSON.parse(text); } catch (err) {
+        errorLines.set(1, err.message);
+        diags.push({ line: 1, message: 'JSON: ' + err.message });
+      }
+    } else if ((lang === 'javascript') && text.trim().length > 0) {
+      try { new Function(text); } catch (err) {
+        diags.push({ line: 1, message: 'JS Syntax: ' + err.message });
+      }
+    }
+    if (window.VikkuBridge && window.VikkuBridge.onDiagnostics) {
+      window.VikkuBridge.onDiagnostics(JSON.stringify(diags));
+    }
+  }
+
+  function getActiveLineNumber() {
+    const pos = input.selectionStart || 0;
+    return input.value.slice(0, pos).split('\n').length;
+  }
+
+  function getFoldRange(lines, startIdx) {
+    const line = lines[startIdx];
+    if (!line.includes('{') && !/^<[a-zA-Z]+[^>]*>$/.test(line.trim())) return -1;
+    let depth = 0;
+    for (let i = startIdx; i < lines.length; i++) {
+      depth += (lines[i].match(/\{/g) || []).length;
+      depth -= (lines[i].match(/\}/g) || []).length;
+      if (i > startIdx && depth <= 0) return i;
+    }
+    return -1;
+  }
+
+  function syncLayerDimensions() {
+    if (document.body.classList.contains('wrap')) {
+      input.style.width = viewport.clientWidth + 'px';
+    } else {
+      input.style.width = Math.max(viewport.clientWidth, hl.scrollWidth) + 'px';
+    }
+    const h = Math.max(viewport.clientHeight, hl.scrollHeight);
+    input.style.height = h + 'px';
+  }
+
+  function render() {
+    const text = input.value;
+    const lines = text.split('\n');
+    const activeLine = getActiveLineNumber();
+    runDiagnostics(text, currentLang);
+
+    let htmlOut = '';
+    let gutterOut = '';
+    let foldBodyUntil = -1;
+
+    for (let i = 0; i < lines.length; i++) {
+      const lnNum = i + 1;
+      const inFoldedBody = i <= foldBodyUntil;
+
+      const isErr = errorLines.has(lnNum);
+      const isActive = lnNum === activeLine;
+      const cls = (isActive ? ' active' : '') + (isErr ? ' err' : '') + (inFoldedBody ? ' folded-body' : '');
+      const foldEnd = getFoldRange(lines, i);
+      const isFolded = foldedLines.has(lnNum);
+
+      if (showLineNumbers) {
+        const foldIcon = foldEnd > i
+          ? '<span class="fold-btn" data-fold="' + lnNum + '">' + (isFolded ? '▸' : '▾') + '</span>'
+          : '<span class="fold-btn"></span>';
+        gutterOut += '<div class="g-line' + cls + '">' + foldIcon + '<span>' + lnNum + '</span></div>';
+      }
+
+      const foldBadge = (isFolded && foldEnd > i) ? ' <span class="tok-com">/* ' + (foldEnd - i) + ' lines */</span>' : '';
+      const lineHtml = highlightLine(lines[i], currentLang) + foldBadge;
+      htmlOut += '<span class="line-wrap' + cls + '">' + (lineHtml || ' ') + '</span>';
+
+      if (isFolded && foldEnd > i && foldEnd > foldBodyUntil) {
+        foldBodyUntil = foldEnd;
+      }
+    }
+
+    gutter.style.display = showLineNumbers ? 'block' : 'none';
+    gutter.innerHTML = gutterOut;
+    hl.innerHTML = htmlOut;
+
+    syncLayerDimensions();
+
+    gutter.querySelectorAll('[data-fold]').forEach(el => {
+      el.onclick = () => {
+        const ln = parseInt(el.getAttribute('data-fold'), 10);
+        if (foldedLines.has(ln)) foldedLines.delete(ln); else foldedLines.add(ln);
+        render();
+      };
+    });
+
+    notifyCursor();
+  }
+
+  function notifyCursor() {
+    const pos = input.selectionStart || 0;
+    const before = input.value.slice(0, pos);
+    const lines = before.split('\n');
+    const line = lines.length;
+    const col = lines[lines.length - 1].length + 1;
+    if (window.VikkuBridge && window.VikkuBridge.onCursorChanged) {
+      window.VikkuBridge.onCursorChanged(line, col);
+    }
+  }
+
+  function updateAutocomplete() {
+    if (!autoCompleteEnabled) { hideAc(); return; }
+    const pos = input.selectionStart || 0;
+    const before = input.value.slice(0, pos);
+    const m = before.match(/([A-Za-z_<$#\.][A-Za-z0-9_\-$]*)$/);
+    if (!m || m[1].length < 2) { hideAc(); return; }
+    const prefix = m[1];
+    acWordStart = pos - prefix.length;
+    const pool = KEYWORDS[currentLang] || KEYWORDS.javascript;
+    const wordsInDoc = Array.from(new Set((input.value.match(/\b[A-Za-z_][A-Za-z0-9_]{2,}\b/g) || [])));
+    const combined = Array.from(new Set([...pool, ...wordsInDoc]));
+    acCandidates = combined
+      .filter(w => w.toLowerCase().startsWith(prefix.toLowerCase()) && w !== prefix)
+      .slice(0, 8);
+    if (acCandidates.length === 0) { hideAc(); return; }
+    acSelected = 0;
+    renderAcPopup();
+  }
+
+  function renderAcPopup() {
+    acPopup.innerHTML = acCandidates.map((item, idx) =>
+      '<div class="ac-item' + (idx === acSelected ? ' selected' : '') + '" data-idx="' + idx + '">' +
+      '<span>' + escapeHtml(item) + '</span><span class="ac-kind">✦</span></div>'
+    ).join('');
+    acPopup.style.display = 'block';
+    acPopup.style.left = '64px';
+    acPopup.style.bottom = '12px';
+    acPopup.querySelectorAll('.ac-item').forEach(el => {
+      el.onmousedown = (e) => {
+        e.preventDefault();
+        acceptAutocomplete(parseInt(el.getAttribute('data-idx'), 10));
+      };
+    });
+  }
+
+  function hideAc() {
+    acPopup.style.display = 'none';
+    acCandidates = [];
+  }
+
+  function acceptAutocomplete(idx) {
+    const choice = acCandidates[idx];
+    if (!choice) return;
+    const pos = input.selectionStart || 0;
+    const val = input.value;
+    pushUndo(val);
+    input.value = val.slice(0, acWordStart) + choice + val.slice(pos);
+    const nextPos = acWordStart + choice.length;
+    input.setSelectionRange(nextPos, nextPos);
+    hideAc();
+    emitChange();
+    render();
+  }
+
+  function pushUndo(val) {
+    if (undoStack.length === 0 || undoStack[undoStack.length - 1] !== val) {
+      undoStack.push(val);
+      if (undoStack.length > 80) undoStack.shift();
+      redoStack = [];
+    }
+  }
+
+  function emitChange() {
+    if (window.VikkuBridge && window.VikkuBridge.onContentChanged) {
+      window.VikkuBridge.onContentChanged(input.value);
+    }
+  }
+
+  input.addEventListener('input', () => {
+    pushUndo(lastSavedValue);
+    lastSavedValue = input.value;
+    emitChange();
+    render();
+    updateAutocomplete();
+  });
+
+  input.addEventListener('scroll', () => {
+    gutter.scrollTop = viewport.scrollTop;
+  });
+  viewport.addEventListener('scroll', () => {
+    gutter.scrollTop = viewport.scrollTop;
+  });
+
+  input.addEventListener('click', () => { hideAc(); render(); });
+  input.addEventListener('keyup', () => { notifyCursor(); });
+
+  input.addEventListener('keydown', (e) => {
+    if (acPopup.style.display === 'block') {
+      if (e.key === 'ArrowDown') { e.preventDefault(); acSelected = (acSelected + 1) % acCandidates.length; renderAcPopup(); return; }
+      if (e.key === 'ArrowUp') { e.preventDefault(); acSelected = (acSelected - 1 + acCandidates.length) % acCandidates.length; renderAcPopup(); return; }
+      if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); acceptAutocomplete(acSelected); return; }
+      if (e.key === 'Escape') { hideAc(); return; }
+    }
+
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      if (window.VikkuBridge && window.VikkuBridge.onSaveShortcut) window.VikkuBridge.onSaveShortcut();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      window.VikkuEditor.undo();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+      e.preventDefault();
+      window.VikkuEditor.redo();
+      return;
+    }
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      window.VikkuEditor.insertText(' '.repeat(tabSize));
+      return;
+    }
+    // Auto-closing pairs
+    const closePairs = { '(': ')', '{': '}', '[': ']', '"': '"', "'": "'" };
+    if (closePairs[e.key]) {
+      const start = input.selectionStart;
+      const end = input.selectionEnd;
+      if (start === end) {
+        e.preventDefault();
+        pushUndo(input.value);
+        const val = input.value;
+        input.value = val.slice(0, start) + e.key + closePairs[e.key] + val.slice(end);
+        input.setSelectionRange(start + 1, start + 1);
+        lastSavedValue = input.value;
+        emitChange();
+        render();
+        return;
+      }
+    }
+    // Auto indentation on Enter
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const pos = input.selectionStart;
+      const val = input.value;
+      const lineStart = val.lastIndexOf('\n', pos - 1) + 1;
+      const currentLine = val.slice(lineStart, pos);
+      const indentMatch = currentLine.match(/^(\s*)/);
+      let indent = indentMatch ? indentMatch[1] : '';
+      if (currentLine.trim().endsWith('{') || currentLine.trim().endsWith(':')) {
+        indent += ' '.repeat(tabSize);
+      }
+      pushUndo(val);
+      input.value = val.slice(0, pos) + '\n' + indent + val.slice(input.selectionEnd);
+      const nextPos = pos + 1 + indent.length;
+      input.setSelectionRange(nextPos, nextPos);
+      lastSavedValue = input.value;
+      emitChange();
+      render();
+    }
+  });
+
+  window.VikkuEditor = {
+    setDocument: function(text, lang) {
+      currentLang = lang || 'javascript';
+      undoStack = [];
+      redoStack = [];
+      foldedLines.clear();
+      input.value = text || '';
+      lastSavedValue = input.value;
+      hideAc();
+      render();
+    },
+    configure: function(opts) {
+      if (opts.theme === 'light') document.body.classList.add('light');
+      else document.body.classList.remove('light');
+      if (opts.wordWrap) {
+        document.body.classList.add('wrap');
+        input.setAttribute('wrap', 'soft');
+      } else {
+        document.body.classList.remove('wrap');
+        input.setAttribute('wrap', 'off');
+      }
+      const fontMap = {
+        'JETBRAINS_MONO': "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+        'SPACE_GROTESK': "'Space Grotesk', ui-monospace, monospace",
+        'MONOSPACE': "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+      };
+      if (opts.fontFamily && fontMap[opts.fontFamily]) {
+        document.documentElement.style.setProperty('--font-family', fontMap[opts.fontFamily]);
+      }
+      document.documentElement.style.setProperty('--font-size', (opts.fontSize || 14) + 'px');
+      tabSize = opts.tabSize || 2;
+      document.documentElement.style.setProperty('--tab-size', tabSize);
+      showLineNumbers = opts.lineNumbers !== false;
+      autoCompleteEnabled = opts.autoComplete !== false;
+      render();
+    },
+    insertText: function(snippet) {
+      const start = input.selectionStart || 0;
+      const end = input.selectionEnd || start;
+      const val = input.value;
+      pushUndo(val);
+      input.value = val.slice(0, start) + snippet + val.slice(end);
+      const nextPos = start + snippet.length;
+      input.setSelectionRange(nextPos, nextPos);
+      input.focus();
+      lastSavedValue = input.value;
+      emitChange();
+      render();
+    },
+    undo: function() {
+      if (undoStack.length === 0) return;
+      redoStack.push(input.value);
+      input.value = undoStack.pop();
+      lastSavedValue = input.value;
+      emitChange();
+      render();
+    },
+    redo: function() {
+      if (redoStack.length === 0) return;
+      undoStack.push(input.value);
+      input.value = redoStack.pop();
+      lastSavedValue = input.value;
+      emitChange();
+      render();
+    },
+    goToLine: function(lineNum) {
+      const lines = input.value.split('\n');
+      const idx = Math.max(0, Math.min(lines.length - 1, lineNum - 1));
+      let offset = 0;
+      for (let i = 0; i < idx; i++) offset += lines[i].length + 1;
+      input.focus();
+      input.setSelectionRange(offset, offset + lines[idx].length);
+      viewport.scrollTop = Math.max(0, idx * 22 - 80);
+      render();
+    },
+    findNext: function(query) {
+      if (!query) return false;
+      const val = input.value;
+      const from = input.selectionEnd || 0;
+      let idx = val.toLowerCase().indexOf(query.toLowerCase(), from);
+      if (idx === -1) idx = val.toLowerCase().indexOf(query.toLowerCase(), 0);
+      if (idx === -1) return false;
+      input.focus();
+      input.setSelectionRange(idx, idx + query.length);
+      const linesBefore = val.slice(0, idx).split('\n').length;
+      viewport.scrollTop = Math.max(0, (linesBefore - 3) * 22);
+      render();
+      return true;
+    },
+    replaceAll: function(findStr, replaceStr) {
+      if (!findStr) return 0;
+      pushUndo(input.value);
+      const parts = input.value.split(findStr);
+      const count = parts.length - 1;
+      input.value = parts.join(replaceStr);
+      lastSavedValue = input.value;
+      emitChange();
+      render();
+      return count;
+    },
+    duplicateLine: function() {
+      const pos = input.selectionStart || 0;
+      const val = input.value;
+      const start = val.lastIndexOf('\n', pos - 1) + 1;
+      let end = val.indexOf('\n', pos);
+      if (end === -1) end = val.length;
+      const line = val.slice(start, end);
+      pushUndo(val);
+      input.value = val.slice(0, end) + '\n' + line + val.slice(end);
+      lastSavedValue = input.value;
+      emitChange();
+      render();
+    },
+    toggleComment: function(prefix) {
+      const p = prefix || '//';
+      const pos = input.selectionStart || 0;
+      const val = input.value;
+      const start = val.lastIndexOf('\n', pos - 1) + 1;
+      let end = val.indexOf('\n', pos);
+      if (end === -1) end = val.length;
+      const line = val.slice(start, end);
+      pushUndo(val);
+      const updated = line.trimStart().startsWith(p)
+        ? line.replace(p + ' ', '').replace(p, '')
+        : p + ' ' + line;
+      input.value = val.slice(0, start) + updated + val.slice(end);
+      lastSavedValue = input.value;
+      emitChange();
+      render();
+    }
+  };
+
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(() => syncLayerDimensions()).observe(viewport);
+  }
+  input.setAttribute('wrap', 'off');
+  render();
+})();
+</script>
+</body>
+</html>

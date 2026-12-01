@@ -1,0 +1,6 @@
+{
+  "name": "Vikku Code",
+  "description": "A complete mobile IDE and AI coding workstation inspired by VS Code for Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
